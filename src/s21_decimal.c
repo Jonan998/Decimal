@@ -370,64 +370,58 @@ int s21_sub(s21_decimal v1, s21_decimal v2, s21_decimal *result) {
   return s21_add(v1, neg, result);
 }
 
+static int mul_core(s21_decimal a, s21_decimal b, big192 *prod, int *scale) {
+  uint32_t x[3] = {(uint32_t)a.bits[0], (uint32_t)a.bits[1],
+                   (uint32_t)a.bits[2]};
+  uint32_t y[3] = {(uint32_t)b.bits[0], (uint32_t)b.bits[1],
+                   (uint32_t)b.bits[2]};
+  big_zero(prod);
+
+  for (int i = 0; i < 3; ++i) {
+    uint64_t carry = 0;
+    for (int j = 0; j < 3; ++j) {
+      int k = i + j;
+      uint64_t cur = (uint64_t)prod->w[k] + (uint64_t)x[i] * y[j] + carry;
+      prod->w[k] = (uint32_t)cur;
+      carry = cur >> 32;
+    }
+    prod->w[i + 3] += (uint32_t)carry;
+  }
+
+  while (*scale > 28) {
+    big_div10_pow_bankers(prod, 1);
+    (*scale)--;
+  }
+  return 0;
+}
+
 int s21_mul(s21_decimal v1, s21_decimal v2, s21_decimal *result) {
   int code = S21_ARITH_OK;
-  if (!result) return S21_ARITH_POS_INF;
+  if (!result) return S21_ARITH_POS_INF;  // check
   dec_zero(result);
 
-  if (!dec_validate(v1) || !dec_validate(v2)) code = S21_ARITH_POS_INF;
+  do {
+    if (!dec_validate(v1) || !dec_validate(v2)) {
+      code = S21_ARITH_POS_INF;
+      break;
+    }
+    if (dec_is_zero(v1) || dec_is_zero(v2)) break;
 
-  if (code == S21_ARITH_OK && (dec_is_zero(v1) || dec_is_zero(v2))) {
-    dec_zero(result);
-  }
-
-  if (code == S21_ARITH_OK && !(dec_is_zero(v1) || dec_is_zero(v2))) {
     int sign = dec_get_sign(v1) ^ dec_get_sign(v2);
     int scale = dec_get_scale(v1) + dec_get_scale(v2);
-
-    uint32_t a[3] = {(uint32_t)v1.bits[0], (uint32_t)v1.bits[1],
-                     (uint32_t)v1.bits[2]};
-    uint32_t b[3] = {(uint32_t)v2.bits[0], (uint32_t)v2.bits[1],
-                     (uint32_t)v2.bits[2]};
-
     big192 prod;
-    big_zero(&prod);
 
-    for (int i = 0; i < 3; ++i) {
-      uint64_t carry = 0;
-      for (int j = 0; j < 3; ++j) {
-        int k = i + j;
-        uint64_t cur =
-            (uint64_t)prod.w[k] + (uint64_t)a[i] * (uint64_t)b[j] + carry;
-        prod.w[k] = (uint32_t)cur;
-        carry = cur >> 32;
-      }
-      uint64_t cur2 = (uint64_t)prod.w[i + 3] + carry;
-      prod.w[i + 3] = (uint32_t)cur2;
-      uint64_t c = cur2 >> 32;
-      int idx = i + 4;
-      while (c && idx < 6) {
-        uint64_t cur3 = (uint64_t)prod.w[idx] + c;
-        prod.w[idx] = (uint32_t)cur3;
-        c = cur3 >> 32;
-        idx++;
-      }
-    }
-
-    while (scale > 28) {
-      big_div10_pow_bankers(&prod, 1);
-      scale--;
-    }
-
+    mul_core(v1, v2, &prod, &scale);
     if (!fit_to_dec96_with_scale(&prod, &scale)) {
       code = sign ? S21_ARITH_NEG_INF : S21_ARITH_POS_INF;
-    } else {
-      dec96_from_big(result, &prod);
-      dec_set_scale(result, scale);
-      dec_set_sign(result, sign);
-      dec_normalize_zero(result);
+      break;
     }
-  }
+
+    dec96_from_big(result, &prod);
+    dec_set_scale(result, scale);
+    dec_set_sign(result, sign);
+    dec_normalize_zero(result);
+  } while (0);
 
   return code;
 }
@@ -450,9 +444,41 @@ static void big_div_mod_192_by_96(const big192 *num, const big192 *div,
   }
 }
 
+static void div_fraction(big192 *q, big192 *r, big192 *den, int *scale) {
+  while (!big_is_zero(r) && *scale < 28) {
+    big_mul10(q);
+    big_mul10(r);
+
+    big192 dq, dr, qn;
+    big_div_mod_192_by_96(r, den, &dq, &dr);
+    big_add(&qn, q, &dq);
+    *q = qn;
+    *r = dr;
+    (*scale)++;
+  }
+}
+
+static void div_round_last(big192 *q, big192 *r, big192 *den) {
+  if (big_is_zero(r)) return;
+
+  big192 r10, dq, dr;
+  r10 = *r;
+  big_mul10(&r10);
+  big_div_mod_192_by_96(&r10, den, &dq, &dr);
+
+  if (bankers_should_round_up(dq.w[0], !big_is_zero(&dr), (q->w[0] & 1u))) {
+    big192 one, qn;
+    big_zero(&one);
+    one.w[0] = 1u;
+    big_add(&qn, q, &one);
+    *q = qn;
+  }
+}
+
 int s21_div(s21_decimal v1, s21_decimal v2, s21_decimal *result) {
-  if (!result) return S21_ARITH_POS_INF;
+  if (!result) return S21_ARITH_POS_INF;  // check
   if (dec_is_zero(v2)) return S21_ARITH_DIV_BY_ZERO;
+
   int code = S21_ARITH_OK;
   dec_zero(result);
 
@@ -466,39 +492,17 @@ int s21_div(s21_decimal v1, s21_decimal v2, s21_decimal *result) {
     int sign = dec_get_sign(v1) ^ dec_get_sign(v2);
     int scale = dec_get_scale(v1) - dec_get_scale(v2);
     big192 num, den, q, r;
+
     big_from_dec96(&num, v1);
     big_from_dec96(&den, v2);
-
     while (scale < 0) {
       big_mul10(&num);
       scale++;
     }
+
     big_div_mod_192_by_96(&num, &den, &q, &r);
-
-    while (!big_is_zero(&r) && scale < 28) {
-      big_mul10(&q);
-      big_mul10(&r);
-      big192 dq, dr, qn;
-      big_div_mod_192_by_96(&r, &den, &dq, &dr);
-      big_add(&qn, &q, &dq);
-      q = qn;
-      r = dr;
-      scale++;
-    }
-
-    if (!big_is_zero(&r) && scale == 28) {
-      big192 r10 = r, dq, dr;
-      big_mul10(&r10);
-      big_div_mod_192_by_96(&r10, &den, &dq, &dr);
-      if (bankers_should_round_up(dq.w[0], !big_is_zero(&dr),
-                                  (q.w[0] & 1u) != 0u)) {
-        big192 one, qn;
-        big_zero(&one);
-        one.w[0] = 1u;
-        big_add(&qn, &q, &one);
-        q = qn;
-      }
-    }
+    div_fraction(&q, &r, &den, &scale);
+    if (scale == 28) div_round_last(&q, &r, &den);
 
     if (!fit_to_dec96_with_scale(&q, &scale)) {
       code = sign ? S21_ARITH_NEG_INF : S21_ARITH_POS_INF;
