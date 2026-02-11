@@ -1,10 +1,19 @@
-#ifndef S21_DECIMAL_H
-#define S21_DECIMAL_H
+#ifndef S21_DECIMAL_H_
+#define S21_DECIMAL_H_
 
-typedef struct 
-{
-    int bits[4];
+#include <stdint.h>
+
+typedef struct {
+  int bits[4];
 } s21_decimal;
+
+int s21_add(s21_decimal value_1, s21_decimal value_2, s21_decimal *result);
+int s21_sub(s21_decimal value_1, s21_decimal value_2, s21_decimal *result);
+int s21_mul(s21_decimal value_1, s21_decimal value_2, s21_decimal *result);
+int s21_div(s21_decimal value_1, s21_decimal value_2, s21_decimal *result);
+
+int s21_floor(s21_decimal value, s21_decimal *result);
+int s21_round(s21_decimal value, s21_decimal *result);
 
 int s21_is_less(s21_decimal, s21_decimal);
 int s21_is_less_or_equal(s21_decimal, s21_decimal);
