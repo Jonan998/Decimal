@@ -149,27 +149,104 @@ static void u96_set_max(uint32_t w[3]) {
   w[2] = 0xFFFFFFFFu;
 }
 
+static int u96_add1(uint32_t w[3]) {
+  int overflow = 0;
+  uint64_t s = (uint64_t)w[0] + 1ull;
+  w[0] = (uint32_t)s;
+
+  s = (s >> 32) + (uint64_t)w[1];
+  w[1] = (uint32_t)s;
+
+  s = (s >> 32) + (uint64_t)w[2];
+  w[2] = (uint32_t)s;
+
+  if ((s >> 32) != 0ull) overflow = 1;
+  return overflow;
+}
+
+static int parse_sign_part(const char **pp, int *sign) {
+  int err = 0;
+
+  if (pp == NULL || *pp == NULL || sign == NULL) {
+    err = 1;
+  } else {
+    const char *p = *pp;
+    *sign = 0;
+
+    if (*p == '-') {
+      *sign = 1;
+      p++;
+    } else if (*p == '+') {
+      p++;
+    }
+
+    *pp = p;
+  }
+
+  return err;
+}
+
+static int parse_exp_part(const char **pp, int *exp_e) {
+  int err = 0;
+
+  if (pp == NULL || *pp == NULL || exp_e == NULL) {
+    err = 1;
+  } else {
+    const char *p = *pp;
+    int has_exp = (*p == 'e' || *p == 'E');
+
+    *exp_e = 0;
+
+    if (has_exp) {
+      int esign = 1;
+      int eabs = 0;
+      int have_digit = 0;
+
+      p++;
+
+      if (*p == '-') {
+        esign = -1;
+        p++;
+      } else if (*p == '+') {
+        p++;
+      }
+
+      while (*p != '\0' && isdigit((unsigned char)*p) && !err) {
+        have_digit = 1;
+        eabs = eabs * 10 + (*p - '0');
+        p++;
+      }
+
+      if (!have_digit) err = 1;
+      if (!err) *exp_e = esign * eabs;
+    }
+
+    *pp = p;
+  }
+
+  return err;
+}
+
 static int parse_g7_string(const char *buf, int *sign, char digits[32], int *nd,
                            int *frac, int *exp_e) {
+  if (buf == NULL || sign == NULL || digits == NULL || nd == NULL ||
+      frac == NULL || exp_e == NULL) {
+    return 1;
+  }
+
   int err = 0;
+  const char *p = buf;
+  int seen_dot = 0;
 
   *sign = 0;
   *nd = 0;
   *frac = 0;
   *exp_e = 0;
+  digits[0] = '\0';
 
-  const char *p = buf;
+  err = parse_sign_part(&p, sign);
 
-  if (*p == '-') {
-    *sign = 1;
-    p++;
-  } else if (*p == '+') {
-    p++;
-  }
-
-  int seen_dot = 0;
-
-  while (*p != '\0' && *p != 'e' && *p != 'E' && !err) {
+  while (!err && *p != '\0' && *p != 'e' && *p != 'E') {
     if (*p == '.') {
       seen_dot = 1;
       p++;
@@ -178,43 +255,46 @@ static int parse_g7_string(const char *buf, int *sign, char digits[32], int *nd,
         digits[*nd] = *p;
         (*nd)++;
         if (seen_dot) (*frac)++;
+        p++;
       } else {
         err = 1;
       }
-      p++;
     } else {
       err = 1;
     }
   }
 
-  digits[*nd] = '\0';
-
-  if (!err && (*p == 'e' || *p == 'E')) {
-    p++;
-
-    int esign = 1;
-    if (*p == '-') {
-      esign = -1;
-      p++;
-    } else if (*p == '+') {
-      p++;
-    }
-
-    int eabs = 0;
-    int have_digit = 0;
-
-    while (isdigit((unsigned char)*p) && !err) {
-      have_digit = 1;
-      eabs = eabs * 10 + (*p - '0');
-      p++;
-    }
-
-    if (!have_digit) err = 1;
-    *exp_e = esign * eabs;
+  if (!err) {
+    digits[*nd] = '\0';
+    err = parse_exp_part(&p, exp_e);
   }
 
   if (!err && *nd == 0) err = 1;
   if (!err && *p != '\0') err = 1;
+
+  return err;
+}
+
+static int reduce_scale_to_28(uint32_t mant[3], int *scale) {
+  int err = 0;
+
+  while (*scale > 28 && !err) {
+    uint32_t rem = u96_div10(mant);
+    int round_up = 0;
+
+    if (rem > 5u) {
+      round_up = 1;
+    } else if (rem == 5u) {
+      uint32_t last = u96_mod10(mant);
+      if ((last & 1u) != 0u) round_up = 1;
+    }
+
+    if (round_up) {
+      if (u96_add1(mant)) err = 1;
+    }
+
+    (*scale)--;
+  }
 
   return err;
 }
@@ -312,6 +392,7 @@ int s21_from_float_to_decimal(float src, s21_decimal *dst) {
         scale = -exp10;
       }
 
+      if (!err) err = reduce_scale_to_28(mant, &scale);
       if (!err) normalize_scale_by_10(mant, &scale);
       if (!err) err = check_u96_fits_decimal(mant);
 
