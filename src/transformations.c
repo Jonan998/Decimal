@@ -1,15 +1,13 @@
 #include "transformations.h"
 
-#define INT_ABS_MIN 2147483648u  // INT_MIN без минуса
+#define INT_ABS_MIN 2147483648u
 
 void calculate_mantissa(s21_decimal src, int scale, uint32_t *w) {
-  // M = w2 * B^2 + w1 * B + w0, где B = 2^{32} - представление 96-битного числа
   int n = 0;
   uint64_t cur;
   w[0] = (uint32_t)src.bits[0];
   w[1] = (uint32_t)src.bits[1];
   w[2] = (uint32_t)src.bits[2];
-  // вычисляю целую и десятичную часть (ее можно будет отбросить)
   while (n < scale) {
     uint64_t rem = 0;
     for (int k = 2; k >= 0; k--) {
@@ -21,11 +19,10 @@ void calculate_mantissa(s21_decimal src, int scale, uint32_t *w) {
   }
 }
 
-// каст decimal -> int
 int s21_from_decimal_to_int(s21_decimal src, int *dst) {
   int problem = 0;
 
-  if (dst == NULL) return 1;  // проверка аргумента
+  if (dst == NULL) return 1;
 
   uint32_t b3 = (uint32_t)src.bits[3];
   unsigned scale = (unsigned)((b3 >> 16) & 0xFFu);
@@ -56,7 +53,6 @@ int s21_from_decimal_to_int(s21_decimal src, int *dst) {
   return problem;
 }
 
-// каст int -> decimal
 int s21_from_int_to_decimal(int src, s21_decimal *dst) {
   int problem = 0;
 
@@ -65,7 +61,7 @@ int s21_from_int_to_decimal(int src, s21_decimal *dst) {
   }
 
   if (!problem) {
-    int sign = src >= 0 ? 0 : 1;  // Знак: 0 - plus, 1 - minus
+    int sign = src >= 0 ? 0 : 1;
 
     dst->bits[0] = 0u;
     dst->bits[1] = 0u;
@@ -86,7 +82,6 @@ int s21_from_int_to_decimal(int src, s21_decimal *dst) {
   return problem;
 }
 
-// зануление всех битов
 static void reset_bits(s21_decimal *src) {
   src->bits[0] &= ~(0xFFFFFFFF);
   src->bits[1] &= ~(0xFFFFFFFF);
@@ -277,10 +272,9 @@ static void write_decimal(s21_decimal *dst, const uint32_t mant[3], int scale,
 }
 
 int s21_from_float_to_decimal(float src, s21_decimal *dst) {
-  /* проверка аргументов */
   if (dst == NULL) return 1;
 
-  int ret = 1; /* 0 = ok, 1 = error */
+  int ret = 1;
   int err = 0;
 
   reset_bits(dst);
@@ -332,7 +326,6 @@ int s21_from_float_to_decimal(float src, s21_decimal *dst) {
   return ret;
 }
 
-// каст decimal -> float
 int s21_from_decimal_to_float(s21_decimal src, float *dst) {
   int problem = 0;
 

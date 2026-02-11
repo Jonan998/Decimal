@@ -3,21 +3,10 @@
 #include "transformations.h"
 
 int s21_negate(s21_decimal value, s21_decimal *result) {
-  int problem = 0;
-
-  if (!result) problem = 1;
-
-  if (!problem) {
-    *result = value;                 // копируем всё, включая scale
-    result->bits[3] ^= 0x80000000u;  // инвертируем знак
-
-    // если мантисса 0, то знак сбросить (чтобы не было -0)
-    if (result->bits[0] == 0 && result->bits[1] == 0 && result->bits[2] == 0) {
-      result->bits[3] &= 0x7FFFFFFFu;
-    }
-  }
-
-  return problem;
+  if (result == NULL) return 1;
+  *result = value;
+  result->bits[3] = result->bits[3] ^ 0x80000000;
+  return 0;
 }
 
 int s21_truncate(s21_decimal value, s21_decimal *result) {
@@ -36,7 +25,6 @@ int s21_truncate(s21_decimal value, s21_decimal *result) {
     if (!problem) {
       calculate_mantissa(value, start_scale, w);
 
-      // если мантисса 0, то знак сбросить (чтобы не было -0)
       if (w[0] == 0 && w[1] == 0 && w[2] == 0) {
         result->bits[0] = 0;
         result->bits[1] = 0;
